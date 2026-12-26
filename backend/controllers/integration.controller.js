@@ -6,6 +6,7 @@ const Client = require("../models/client.model");
 const Website = require("../models/website.model");
 const asyncHandler = require("../middlewares/asyncHandler");
 const site = require("./website.controller");
+const { cleanSlug, slugProblem } = require("../utils/slug");
 
 /**
  * GMB AI Cloud integration.
@@ -18,7 +19,6 @@ const site = require("./website.controller");
 exports.requireIntegrationKey = (req, res, next) => {
   const got = String(req.headers["x-integration-key"] || "");
   const want = String(ENV.INTEGRATION_KEY || "");
-  console.log("[integration] requireIntegrationKey got", got, "want", want);
   if (!want) return res.status(503).json({ success: false, message: "INTEGRATION_KEY is not configured on the website builder" });
   const a = Buffer.from(got);
   const b = Buffer.from(want);
@@ -49,7 +49,7 @@ exports.asTenant = asyncHandler(async (req, res, next) => {
 });
 
 const liveUrl = (slug) => `https://${slug}.${ENV.ROOT_DOMAIN}`;
-const siteOut = (w) => ({ id: w._id, slug: w.slug, isLive: w.isLive, themeKey: w.themeKey, publishedAt: w.publishedAt, updatedAt: w.updatedAt, url: liveUrl(w.slug) });
+const siteOut = (w) => ({ id: w._id, slug: w.slug, isLive: w.isLive, themeKey: w.themeKey, pageType: w.pageType || "single", siteName: w.basicInfo?.siteName || "", publishedAt: w.publishedAt, updatedAt: w.updatedAt, url: liveUrl(w.slug) });
 
 /** POST /api/integration/sso { tenantId, tenantName } -> { token } (12 h, employee scope) */
 exports.sso = asyncHandler(async (req, res) => {
@@ -177,11 +177,11 @@ exports.themes = asyncHandler(async (req, res) => {
   res.json({ success: true, items: items.map((t) => ({ id: t._id, themeKey: t.themeKey, name: t.name, description: t.description || "", pageType: t.pageType || "single", previewImage: t.previewImage?.url || null })) });
 });
 
-/** GET /api/integration/slug?slug= -> { available, slug } */
+/** GET /api/integration/slug?slug=&except=<websiteId> -> { available, slug, reason } */
 exports.slugCheck = asyncHandler(async (req, res) => {
-  const slug = String(req.query.slug || "").toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
-  const taken = slug ? await Website.exists({ slug }) : true;
-  res.json({ success: true, slug, available: Boolean(slug) && !taken, url: slug ? liveUrl(slug) : null });
+  const slug = cleanSlug(req.query.slug);
+  const reason = await slugProblem(slug, /^[a-f0-9]{24}$/.test(String(req.query.except || "")) ? req.query.except : null);
+  res.json({ success: true, slug, available: !reason, reason, url: slug ? liveUrl(slug) : null });
 });
 
 /**
