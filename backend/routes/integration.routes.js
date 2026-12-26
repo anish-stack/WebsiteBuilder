@@ -11,6 +11,7 @@ router.get("/clients/:externalClientId", c.asTenant, c.getClient);
 router.get("/themes", c.themes);
 router.get("/slug", c.slugCheck);
 router.post("/websites", c.asTenant, c.createWebsite);
+router.post("/websites/link", c.asTenant, c.linkWebsite);
 router.put("/websites/:id/prefill", c.asTenant, c.prefillWebsite);
 router.patch("/websites/:id/publish", c.asTenant, c.setPublish);
 router.patch("/websites/:id/slug", c.asTenant, site.changeSlug);

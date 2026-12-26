@@ -54,7 +54,7 @@ const FRAME_ANCESTORS = [
 
 app.use((req, res, next) => {
   // theme previews are public demo pages: any panel (white-label domains too) may embed them
-  if (!req.path.startsWith("/themes/")) res.setHeader("Content-Security-Policy", `frame-ancestors ${FRAME_ANCESTORS};`);
+  res.setHeader("Content-Security-Policy", `frame-ancestors ${req.path.startsWith("/themes/") ? "*" : FRAME_ANCESTORS};`);
   next();
 });
 
@@ -153,6 +153,7 @@ app.get("/api/health", (req, res) => {
     success: true,
     status: "ok",
     time: new Date().toISOString(),
+    build: "2026-12-26", // open /api/health to see which code is running
   });
 });
 

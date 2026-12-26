@@ -6,6 +6,7 @@ const Client = require("../models/client.model");
 const Website = require("../models/website.model");
 const asyncHandler = require("../middlewares/asyncHandler");
 const site = require("./website.controller");
+const { writeAudit } = require("../utils/audit");
 const { cleanSlug, slugProblem } = require("../utils/slug");
 
 /**
@@ -81,6 +82,31 @@ exports.getClient = asyncHandler(async (req, res) => {
   if (!client) return res.json({ success: true, client: null, websites: [] });
   const websites = await Website.find({ client: client._id, ownerEmployee: req.user._id }).sort({ createdAt: -1 });
   res.json({ success: true, client: { id: client._id, name: client.name }, websites: websites.map(siteOut) });
+});
+
+/**
+ * POST /api/integration/websites/link { tenantId, externalClientId, slug }
+ * Hands a website that was built in the builder panel over to a GMB client, so it can be edited from HBS Suite.
+ * A website of another GMB workspace is never handed over. HBS only lets the platform admin call this.
+ */
+exports.linkWebsite = asyncHandler(async (req, res) => {
+  const fail = (code, message) => res.status(code).json({ success: false, message });
+  const client = await Client.findOne({ externalRef: `gmb:${req.body.tenantId}:${req.body.externalClientId}`, createdByEmployee: req.user._id });
+  if (!client) return fail(404, "Client not synced - open the Website tab first");
+  const slug = cleanSlug(req.body.slug);
+  const w = slug ? await Website.findOne({ $or: [{ slug }, { previousSlugs: slug }] }) : null;
+  if (!w) return fail(404, "No website with this address exists on the website builder.");
+  if (String(w.client) === String(client._id)) return res.json({ success: true, site: siteOut(w), unchanged: true });
+  const owner = await User.findById(w.ownerEmployee).select("email");
+  const mine = String(w.ownerEmployee) === String(req.user._id);
+  if (!mine && /^gmb-tenant-.*@gmb\.integration$/.test(owner?.email || "")) return fail(409, "This website belongs to another workspace.");
+  if (mine) {
+    const other = await Client.findById(w.client).select("name externalRef");
+    if (other?.externalRef) return fail(409, `This website is already linked to ${other.name}.`);
+  }
+  await Website.updateOne({ _id: w._id }, { $set: { client: client._id, ownerEmployee: req.user._id, lastEditedBy: req.user._id } });
+  await writeAudit(req, { action: "website.link", targetType: "Website", targetId: w._id, meta: { slug: w.slug, fromOwner: w.ownerEmployee, fromClient: w.client, toClient: client._id } });
+  res.json({ success: true, site: siteOut(w) });
 });
 
 /** PATCH /api/integration/websites/:id/publish { tenantId, live: true|false } */
@@ -171,10 +197,13 @@ function applyPrefill(site, d, mode = "fill") {
   return site;
 }
 
+// browsers may hold the preview pages with an old "don't frame me" header - a new URL skips that copy
+const previewUrl = (u) => (u && /\.html$/i.test(u) ? `${u}?v=2` : u || null);
+
 /** GET /api/integration/themes */
 exports.themes = asyncHandler(async (req, res) => {
   const items = await Theme.find({ isActive: true }).sort({ createdAt: 1 });
-  res.json({ success: true, items: items.map((t) => ({ id: t._id, themeKey: t.themeKey, name: t.name, description: t.description || "", pageType: t.pageType || "single", previewImage: t.previewImage?.url || null })) });
+  res.json({ success: true, items: items.map((t) => ({ id: t._id, themeKey: t.themeKey, name: t.name, description: t.description || "", pageType: t.pageType || "single", previewImage: previewUrl(t.previewImage?.url) })) });
 });
 
 /** GET /api/integration/slug?slug=&except=<websiteId> -> { available, slug, reason } */
